@@ -9,7 +9,7 @@
         	 module="Zoho_ZohoMail"
         	 sortOrder="52"
 			 action="zohomailauth/authsettings"
-        	 resource="Zoho_ZohoMail::Auth"
+        	 resource="Zoho_ZohoMail::authsettings"
 			 />
     </menu>
 </config>

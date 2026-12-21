@@ -99,10 +99,11 @@
             </div>
             <div class="zmailform-element">
                 <label class="zmailinput-label">
-                    Client Secret                </label>
+                    Client Secret
+                </label>
                 <div class="zmailtext">
                     <div class="zmailtext-field-wrapper">
-						<input type="password" value="<?= $block->escapeHtmlAttr($this->getClientSecret()) ?>" class="zmailtext__box" id="zohomail_client_secret" placeholder="Enter a valid client secret"  required="" <?php if($is_account_configured){?>disabled<?php } ?>> 
+						<input type="password" class="zmailtext__box" id="zohomail_client_secret" placeholder="Enter a valid client secret"  required="" <?php if($is_account_configured){?>disabled<?php } ?>> 
                     </div>
                 </div>
             </div>

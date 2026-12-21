@@ -5,6 +5,8 @@ namespace Zoho\ZohoMail\Mail;
 
 use InvalidArgumentException;
 use Magento\Framework\App\ObjectManager;
+use Magento\Framework\Mail\Address;
+use Magento\Framework\Mail\EmailMessageInterface;
 use Magento\Framework\Mail\MessageInterface;
 use Magento\Framework\Mail\Transport as MagentoTransport;
 use Magento\Framework\Mail\TransportInterface;
@@ -12,6 +14,10 @@ use Magento\Framework\Phrase;
 use Magento\Store\Model\StoreManagerInterface as StoreManagerInterface;
 
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Mime\Part\AbstractMultipartPart;
+use Symfony\Component\Mime\Part\AbstractPart;
+use Symfony\Component\Mime\Part\DataPart;
+use Symfony\Component\Mime\Part\TextPart;
 use Zend_Mail;
 use Magento\Framework\Encryption\EncryptorInterface as EncryptorInterface;
 use Zoho\ZohoMail\Helper\Config as OauthConfig;
@@ -33,17 +39,16 @@ class Transport extends MagentoTransport implements TransportInterface
 	protected $storeManager;
 	protected $storeId;
 
-    public function __construct(MessageInterface $message,StoreManagerInterface $storeManager, $parameters = null, LoggerInterface $logger = null,OauthConfig $oauthConfig=null)
+	public function __construct(EmailMessageInterface $message, StoreManagerInterface $storeManager, ?LoggerInterface $logger = null, ?OauthConfig $oauthConfig = null)
     {
 		$this->message = $message;
 		$this->storeManager = $storeManager;
 		$this->logger = $logger ?: ObjectManager::getInstance()->get(LoggerInterface::class);
-		$this->oauthconfig = $logger ?: ObjectManager::getInstance()->get(OauthConfig::class);
-		$this->parameters = $parameters;
+		$this->oauthconfig = $oauthConfig ?: ObjectManager::getInstance()->get(OauthConfig::class);
 		if($storeManager->getStore()){
 			$this->storeId =$storeManager->getStore()->getId();
 		}
-        parent::__construct($message, $parameters);
+		parent::__construct($message, $this->logger);
 		
     }
 
@@ -52,7 +57,7 @@ class Transport extends MagentoTransport implements TransportInterface
      *
      * @return void
      */
-    public function sendMessage()
+	public function sendMessage(): void
     {
 		if(!isset($this->storeId)){
 			parent::sendMessage();
@@ -62,6 +67,9 @@ class Transport extends MagentoTransport implements TransportInterface
 		$account_id = $this->oauthconfig->getStoreConfig('account_id',$this->storeId);
 		
 		$allowed_emails = json_decode($this->oauthconfig->getStoreConfig('allowed_emails',$this->storeId),true);
+		if (!is_array($allowed_emails)) {
+			$allowed_emails = [];
+		}
 		
 		if(!isset($account_id)){
 			
@@ -70,65 +78,50 @@ class Transport extends MagentoTransport implements TransportInterface
 		}
 		$zmailApi = new ZohoMailApi($this->oauthconfig,$this->storeId);
 		$body = $this->message->getBody();
+		if (!$body instanceof AbstractPart) {
+			parent::sendMessage();
+			return;
+		}
         $parsedBody = [
             'text' => '',
 			'html' => '',
             'attachments' => []
         ];
-		$parsedBody['ishtml'] = true;
-		foreach ($body->getParts() as $part) {
-			if ($part->getType() == 'text/plain') {
-				$parsedBody['text'] .= $part->getRawContent();
-				$parsedBody['ishtml'] = false;
-			}
-			else if ($part->getType() == 'text/html') {
-				$parsedBody['html'] .= $part->getRawContent();
-            } else {
-				$parsedBody['attachments'][] = [
-							'content' => $part->getRawContent(),
-                            'name' => $part->getFilename(),
-                            'mime_type' => $part->getType()
-                        ];
-            }
-                
-        }
+		$this->parseMimePart($body, $parsedBody);
         
 		
 		
 		$message = $this->message;
-		
-		
-		$to = $cc = $bcc = $reply_to = array();
-		$headers = $message->getHeaders();
-		
-		$fromAddress =$headers['From'];
-		$fromNameAndAddress = $this::splitNameAndAddress($fromAddress);
+		$fromAddresses = $message->getFrom() ?? [];
+		$from = reset($fromAddresses);
+		if (!$from instanceof Address || empty($from->getEmail())) {
+			parent::sendMessage();
+			return;
+		}
+		$fromAddress = $this->formatAddress($from);
 
 		$mail_data = array();
-		if ($headers['From'] !== null) {
-			if (!in_array(strtolower($fromNameAndAddress['address']), $allowed_emails)){
-				$fromAddress = $this->oauthconfig->getTransmailEmailAddress(ZConstants::ident_general,$this->storeId);
-			}
-			$mail_data['fromAddress'] =  $fromAddress;
-			
-        }
-		
-		if ($headers['To'] !== null) {
-			$mail_data['toAddress'] = $headers['To'];
-        }
-		if (array_key_exists('Cc',$headers)) {
-			$mail_data['ccAddress'] = $headers['Cc'];
-        }
-		if (array_key_exists('Bcc',$headers)) {
-			$mail_data['bccAddress'] = $headers['Bcc'];
-			
-        }
-		
-		if (array_key_exists('Subject',$headers)) {
-			$subject = $headers['Subject'];
-			$mail_data['subject'] = $subject;
-        }
-		if($parsedBody['ishtml']){
+		if (!in_array(strtolower($from->getEmail()), $allowed_emails, true)){
+			$fromAddress = $this->oauthconfig->getTransmailEmailAddress(ZConstants::ident_general,$this->storeId);
+		}
+		$mail_data['fromAddress'] = $fromAddress;
+
+		$toAddress = $this->formatAddressList($message->getTo());
+		if ($toAddress !== '') {
+			$mail_data['toAddress'] = $toAddress;
+		}
+		$ccAddress = $this->formatAddressList($message->getCc());
+		if ($ccAddress !== '') {
+			$mail_data['ccAddress'] = $ccAddress;
+		}
+		$bccAddress = $this->formatAddressList($message->getBcc());
+		if ($bccAddress !== '') {
+			$mail_data['bccAddress'] = $bccAddress;
+		}
+		if ($message->getSubject() !== null) {
+			$mail_data['subject'] = $message->getSubject();
+		}
+		if($parsedBody['html'] !== ''){
 			$mail_data['mailFormat'] = 'html';
 			$mail_data['content'] = $parsedBody["html"];
 		} else {
@@ -144,6 +137,49 @@ class Transport extends MagentoTransport implements TransportInterface
 		$respObj = $zmailApi->sendMail($mail_data);
 		
     }
+
+	private function formatAddressList(?array $addresses): string
+	{
+		if (empty($addresses)) {
+			return '';
+		}
+
+		return implode(',', array_map([$this, 'formatAddress'], $addresses));
+	}
+
+	private function formatAddress(Address $address): string
+	{
+		$email = $address->getEmail() ?? '';
+		$name = $address->getName();
+		return empty($name) ? $email : $name . ' <' . $email . '>';
+	}
+
+	private function parseMimePart(AbstractPart $part, array &$parsedBody): void
+	{
+		if ($part instanceof AbstractMultipartPart) {
+			foreach ($part->getParts() as $childPart) {
+				$this->parseMimePart($childPart, $parsedBody);
+			}
+			return;
+		}
+
+		if ($part instanceof DataPart) {
+			$parsedBody['attachments'][] = [
+				'content' => $part->getBody(),
+				'name' => $part->getFilename(),
+				'mime_type' => $part->getContentType()
+			];
+			return;
+		}
+
+		if ($part instanceof TextPart) {
+			if ($part->getMediaSubtype() === 'html') {
+				$parsedBody['html'] .= $part->getBody();
+			} else {
+				$parsedBody['text'] .= $part->getBody();
+			}
+		}
+	}
 	
 	private function splitNameAndAddress($emailAddress) {
 		$result = [
@@ -169,7 +205,7 @@ class Transport extends MagentoTransport implements TransportInterface
 		
 		foreach($emailAddressDetails as $emailAddress){
 			$emailDetail = array();
-			$emailDetail["email_address"] = $this::splitNameAndAddress($emailAddress);
+			$emailDetail["email_address"] = $this->splitNameAndAddress($emailAddress);
 			array_push($result,$emailDetail);
 		}
 		
