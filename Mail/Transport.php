@@ -3,14 +3,11 @@
 namespace Zoho\ZohoMail\Mail;
 
 
-use InvalidArgumentException;
 use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Mail\Address;
 use Magento\Framework\Mail\EmailMessageInterface;
-use Magento\Framework\Mail\MessageInterface;
 use Magento\Framework\Mail\Transport as MagentoTransport;
 use Magento\Framework\Mail\TransportInterface;
-use Magento\Framework\Phrase;
 use Magento\Store\Model\StoreManagerInterface as StoreManagerInterface;
 
 use Psr\Log\LoggerInterface;
@@ -18,37 +15,26 @@ use Symfony\Component\Mime\Part\AbstractMultipartPart;
 use Symfony\Component\Mime\Part\AbstractPart;
 use Symfony\Component\Mime\Part\DataPart;
 use Symfony\Component\Mime\Part\TextPart;
-use Zend_Mail;
-use Magento\Framework\Encryption\EncryptorInterface as EncryptorInterface;
 use Zoho\ZohoMail\Helper\Config as OauthConfig;
-use Zoho\ZohoMail\Helper\ZeptoAuth as ZeptoAuth;
 use Zoho\ZohoMail\Helper\ZohoMailApi as ZohoMailApi;
-use Zoho\ZohoMail\Model\AdminNotification as AdminNotification;
 use Zoho\ZohoMail\Helper\ZConstants as ZConstants;
 class Transport extends MagentoTransport implements TransportInterface
 {
 
 
-    protected $config;
-	
 	protected $message;
-    protected $logger;
 	protected $oauthconfig;
-	protected $adminNotification;
-	protected $parameters;
-	protected $storeManager;
 	protected $storeId;
 
 	public function __construct(EmailMessageInterface $message, StoreManagerInterface $storeManager, ?LoggerInterface $logger = null, ?OauthConfig $oauthConfig = null)
     {
 		$this->message = $message;
-		$this->storeManager = $storeManager;
-		$this->logger = $logger ?: ObjectManager::getInstance()->get(LoggerInterface::class);
+		$logger = $logger ?: ObjectManager::getInstance()->get(LoggerInterface::class);
 		$this->oauthconfig = $oauthConfig ?: ObjectManager::getInstance()->get(OauthConfig::class);
 		if($storeManager->getStore()){
 			$this->storeId =$storeManager->getStore()->getId();
 		}
-		parent::__construct($message, $this->logger);
+		parent::__construct($message, $logger);
 		
     }
 
@@ -63,7 +49,6 @@ class Transport extends MagentoTransport implements TransportInterface
 			parent::sendMessage();
 			return;
 		}
-		$domain = $this->oauthconfig->getStoreConfig('domain',$this->storeId);
 		$account_id = $this->oauthconfig->getStoreConfig('account_id',$this->storeId);
 		
 		$allowed_emails = json_decode($this->oauthconfig->getStoreConfig('allowed_emails',$this->storeId),true);
@@ -134,7 +119,7 @@ class Transport extends MagentoTransport implements TransportInterface
 		}
 
 		
-		$respObj = $zmailApi->sendMail($mail_data);
+		$zmailApi->sendMail($mail_data);
 		
     }
 
@@ -179,37 +164,6 @@ class Transport extends MagentoTransport implements TransportInterface
 				$parsedBody['text'] .= $part->getBody();
 			}
 		}
-	}
-	
-	private function splitNameAndAddress($emailAddress) {
-		$result = [
-			'name' => '',
-			'address' => ''
-			];
-		$pos = strpos($emailAddress, '<');
-		if($pos !== false) {
-			$result['address'] =  substr($emailAddress, $pos+1, strlen($emailAddress)-$pos-2);
-			$result['name'] = substr($emailAddress,0,$pos-1);
-		} else {
-			$result['address'] = $emailAddress;
-		}
-		
-		return $result;
-	}
-	private function getEmailDetails($emailAddressDetails) {
-		if(!is_array($emailAddressDetails)){
-			$emailAddressDetails = explode( ',', $emailAddressDetails );
-		}
-		$result = array();
-		
-		
-		foreach($emailAddressDetails as $emailAddress){
-			$emailDetail = array();
-			$emailDetail["email_address"] = $this->splitNameAndAddress($emailAddress);
-			array_push($result,$emailDetail);
-		}
-		
-		return $result;
 	}
 
 }
