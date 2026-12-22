@@ -98,7 +98,7 @@ require([
 							if($result.result === 'success'){
 								window.location.reload();
 							} else{
-								addZeptoErrorMessage('Invalid client secret');
+								addZeptoErrorMessage('Zoho Mail authorization failed. Start again from settings.');
 								window.removeEventListener('message',function(event){});
 							}
 							
